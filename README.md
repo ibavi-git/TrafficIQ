@@ -1,205 +1,157 @@
-# 🚦 TrafficIQ: Vision Transformer and YOLO-Based Explainable Intelligent Traffic Monitoring for Smart Cities
+# 🚦 TrafficIQ: Explainable Adaptive Traffic Signal Control for 4-Way Intersections
 
-> An explainable, context-aware traffic monitoring system that detects, tracks, and counts vehicles, estimates congestion and anomalies, and runs efficiently on CPU/edge hardware — served through a live web dashboard.
+> Detects and tracks vehicles on real intersection footage, measures per-approach demand, recommends signal timings with a human-readable reason, and explains the AI's view of the scene with Grad-CAM, served through a live web dashboard. Control quality is evaluated in a simulator against fixed-time signals.
 
 ---
 
 ## 1. Project Summary
 
-Traditional traffic-monitoring CV systems are fast detectors but poor explainers: they output boxes and counts, not *why* a scene is congested or anomalous, and most are tuned for GPU throughput rather than affordable edge deployment.
+Most traffic-vision projects stop at boxes and counts. TrafficIQ goes further in two directions:
 
-**TrafficIQ** combines:
+1. **Perception on real footage:** YOLOv8 detection and ByteTrack tracking feed per-approach (N/S/E/W) measurements, with a Vision Transformer (ViT) and Grad-CAM providing visual explanations.
+2. **Control that can be proven:** recorded video cannot react to a signal change, so the adaptive controller is evaluated in a 2D intersection simulator. Fixed-time and adaptive controllers run on identical seeded traffic, and average wait time, queue length and throughput are compared.
 
-- **YOLO** for fast, local object detection (what vehicles, where)
-- **A lightweight Vision Transformer (ViT)** for global scene context (how the traffic scene behaves as a whole)
-- **Grad-CAM / attention-based explainability** so every prediction ships with a visual justification
-- **CPU-first optimization** (ONNX Runtime / OpenVINO, model quantization, nano-scale backbones) so it can run on a laptop or a low-cost edge box, not just a GPU server
+**Explainability is the main idea:** every signal decision carries a structured reason (for example, *"North green extended: queue 14 vs 3 on East"*) and, as the project matures, the matching Grad-CAM evidence.
 
-The end deliverable is a working full-stack product — not just a notebook: a FastAPI inference backend and a React dashboard showing live counts, congestion level, anomaly flags, and Grad-CAM overlays.
+**Not goals:** edge/CPU-first optimization (ONNX, quantization, OpenVINO) and physical signal hardware. A larger YOLO model and a GPU (e.g. Colab T4) are fine.
 
 ---
 
-## 2. System Architecture
+## 2. Current Status
 
-```
-                 CAMERA / VIDEO / IMAGE
-                          │
-                          ▼
-                 ┌──────────────────┐
-                 │ OpenCV Preprocess│
-                 └────────┬─────────┘
-                          │
-              ┌───────────┴───────────┐
-              ▼                       ▼
-           ┌──────┐               ┌───────┐
-           │ YOLO │               │  ViT  │
-           │(local│               │(global│
-           │boxes)│               │context│
-           └──┬───┘               └───┬───┘
-              │                       │
-              └───────────┬───────────┘
-                          ▼
-                  Feature / Decision Fusion
-                          │
-                          ▼
-                   Vehicle Tracking (ByteTrack)
-                          │
-                          ▼
-                   Vehicle Counting (line/region)
-                          │
-                          ▼
-               Congestion Scoring + Anomaly Detection
-                          │
-                          ▼
-                Grad-CAM / Attention Explainability
-                          │
-                          ▼
-               Model Optimization (ONNX / quantized)
-                          │
-                          ▼
-                     CPU / Edge Inference
-                          │
-                          ▼
-                        FastAPI
-                          │
-                          ▼
-                    React Dashboard
-```
+Status is tracked in `docs/PROGRESS.md`, which is the source of truth if it differs from this table.
 
----
-
-## 3. Product Output
-
-The dashboard surfaces, per video/stream:
-
-| Metric | Example |
+| Area | Status |
 |---|---|
-| Vehicles | 47 |
-| Cars / Bikes / Buses / Trucks | 31 / 9 / 4 / 3 |
-| Congestion | HIGH |
-| FPS | 17.2 |
-| Anomaly | Detected (stationary vehicle, 12s) |
+| YOLOv8 detection, ByteTrack tracking | Done |
+| Line-crossing counts, congestion, stopped-vehicle analysis | Done |
+| N/S/E/W approach regions, approach observer (fresh/stale/missing) | Done |
+| Two-phase adaptive signal controller (min/max green, yellow, all-red, starvation guard, emergency request API) | Done |
+| Seeded fixed-time vs adaptive comparison | Done, **point-queue model only (no moving cars)** |
+| ViT feature extraction, YOLO+ViT feature fusion (offline) | Done |
+| Grad-CAM on pretrained ViT representation | Done, **explains a pretrained component, not yet a scene classifier or the signal decision** |
+| FastAPI upload / controller / XAI / WebSocket API | Done |
+| React dashboard | Done |
+| Queue length and waiting time from real video | **In progress** |
+| 2D signal-reactive simulator + evaluation report | **Planned** |
+| Scene-context classifier; Grad-CAM tied to each decision | **Planned** |
+| Detector for local vehicles (autos/rickshaws) and aerial views | **Planned** (current model misses both) |
+| Emergency-vehicle detection | **Planned** (only a request API exists) |
+| Hourly traffic forecast (M10) | Supplementary, **not** intersection demand |
 
-Plus a three-panel visual: **original frame → detections/tracks → Grad-CAM explanation overlay**.
+---
+
+## 3. System Architecture
+
+```
+ Real 4-way footage
+        │
+        ▼
+ YOLOv8 detection ─► ByteTrack
+                        │
+        ┌───────────────┴────────────────┐
+        ▼                                ▼
+ N/S/E/W approach regions        ViT scene features ─► Fusion
+        │                                │
+        ▼                                ▼
+ Per-approach demand              Grad-CAM evidence
+ (count, queue, wait)                    │
+        │                                │
+        ▼                                │
+ Adaptive signal controller              │
+        │                                │
+        ▼                                ▼
+ Decision + structured reason ──► FastAPI WebSocket ──► React dashboard
+        │
+        ▼
+ 2D simulator: fixed-time vs adaptive on identical seeded traffic
+```
 
 ---
 
 ## 4. Tech Stack
 
-| Layer              | Choice                                      |
-|--------------------|---------------------------------------------|
-| Language           | Python                                      |
-| Computer vision    | OpenCV                                      |
-| Detection          | Ultralytics YOLO (nano)                     |
-| Tracking           | ByteTrack                                   |
-| Transformer        | PyTorch + Hugging Face (MobileViT / DeiT)   |
-| Explainability     | pytorch-grad-cam                            |
-| Optimization       | ONNX Runtime                                |
-| Backend            | FastAPI                                     |
-| Frontend           | React + Vite                                |
-| Charts             | Recharts                                    |
-| Database           | PostgreSQL                                  |
-| Container          | Docker                                      |
-| Data labeling      | Roboflow / CVAT                             |
-| Experiment tracking| MLflow                                      |
-| Deployment         | Vercel (frontend) + Render/Railway (backend)|
+| Layer | Choice |
+|---|---|
+| Language | Python 3.11 / 3.12 |
+| Detection and tracking | Ultralytics YOLOv8, ByteTrack |
+| Transformer | PyTorch + Hugging Face (`google/vit-base-patch16-224`) |
+| Explainability | Grad-CAM |
+| Backend | FastAPI, Pydantic, WebSocket |
+| Frontend | React + Vite |
+| Simulator (planned) | Headless pure-Python engine, rendered in the dashboard |
 
 ---
 
-## 5. Build Roadmap (AI Core → Product)
+## 5. Repository Layout
 
-### AI Core
-1. **Dataset** — start with a public set (BDD100K, UA-DETRAC, VisDrone, or COCO for initial YOLO testing); add a small custom-labeled set later if time allows.
-2. **YOLO vehicle detection** — Ultralytics YOLO nano, class + confidence + bounding box.
-3. **Video processing** — OpenCV frame-by-frame pipeline; first demo target is `traffic.mp4 → traffic_detected.mp4`.
-4. **Object tracking** — ByteTrack assigns persistent IDs across frames.
-5. **Vehicle counting** — start with line-crossing counters, upgrade to region- or lane-wise counting later.
-6. **Congestion estimation** — start with a simple count-based Low/Medium/High bucket; upgrade to a weighted score (count + occupancy + speed + queue length) once you have data to calibrate thresholds.
-7. **Anomaly detection** — start rule-based (stationary > N seconds, wrong-direction, sudden stop); explore Isolation Forest / One-Class SVM as a stretch goal.
-8. **Vision Transformer** — add a lightweight ViT (MobileViT recommended for CPU) as a *scene context classifier* running alongside YOLO.
-9. **Feature fusion** — start with the simplest approach: ViT produces a scene-context label/vector that augments YOLO's output, rather than a full joint feature-fusion architecture.
-10. **Grad-CAM explainability** — attach Grad-CAM to the YOLO backbone first (CNN-friendly); decide on an attention/attribution method for the ViT branch once the hybrid architecture is fixed.
-11. **Optimization** — baseline FPS/latency/RAM/model-size first, then reduce input resolution, switch to a smaller model, quantize (FP32→INT8), and/or export to ONNX Runtime.
-12. **Edge deployment** — validate on a laptop first (this is your real baseline device); a Mini PC or Intel + OpenVINO setup is a good stretch target; Raspberry Pi/Jetson are optional extensions, not requirements.
-
-### Product
-13. **Backend** — FastAPI exposing `POST /detect`, `POST /upload-video`, `GET /traffic-status`, `GET /analytics`.
-14. **Frontend** — React + Vite dashboard: live counts, congestion badge, FPS, video + Grad-CAM panels, analytics charts.
-15. **Docker** — containerize frontend, backend, and AI engine separately.
-16. **Deployment** — cloud prototype (Vercel + Render/Railway) for demo purposes; note that CPU-heavy inference on free tiers may not hit real-time FPS, so the edge-device path is the "real" deployment story.
-
----
-
-## 6. Milestones (near-term)
-
-- **M1 — YOLO vehicle detection:** complete
-- **M2 — ByteTrack vehicle tracking:** complete
-- **M3 — Line-crossing vehicle counting:** complete
-- **M4 — Congestion and stopped-vehicle anomaly analysis:** complete
-- **M5 — CPU performance baseline:** implemented
-- **M6 — Vision Transformer:** not started
-- **M7 — YOLO + ViT fusion:** not started
-- **M8 — Grad-CAM / explainability:** not started
-- **M9 — CPU optimization:** not started
-
-M5 measures the existing YOLOv8n + ByteTrack + vehicle-filtering pipeline. It is a performance baseline, not an accuracy evaluation.
-
-### Run M1–M5 (CPU)
-
-```bash
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements.txt
-
-python ai-core/detection/detect.py --source samples/YOUR_CLIP.jpg
-python ai-core/tracking/track.py --source samples/YOUR_CLIP.mp4
-python ai-core/tracking/count.py --source samples/YOUR_CLIP.mp4 --line-norm 0,0.5,1,0.5
-python ai-core/traffic/analyze.py --source samples/YOUR_CLIP.mp4
-python ai-core/benchmark/benchmark.py --source samples/traffic2.mp4
+```
+ai-core/        detection, tracking, traffic analysis, vit, fusion, xai, validation
+backend/        FastAPI app: api, services, controller, prediction, tests
+frontend/       React dashboard
+docs/           PROGRESS.md and project documents
+models/         trained/auxiliary model files
+samples/        sample clips (not committed)
 ```
 
-Use `--max-frames 200` to benchmark only part of a video. Results default to `outputs/benchmark/m5_baseline.json`; generated outputs and sample media remain gitignored. Track status in `docs/PROGRESS.md`.
+A cleaner target layout (signal, simulation and evaluation as separate modules under `ai-core/`) is part of the roadmap.
 
 ---
 
-## 7. Evaluation Plan
+## 6. Setup
+
+```bash
+# Python 3.11 or 3.12 recommended
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+pip install torch torchvision          # add --index-url https://download.pytorch.org/whl/cpu if no GPU
+pip install -r requirements.txt
+
+# backend
+uvicorn backend.main:app --reload
+
+# frontend
+cd frontend
+npm install
+npm run dev
+```
+
+Run the unit tests:
+
+```bash
+python -m unittest backend.tests.test_approach_observer backend.tests.test_signal_controller backend.tests.test_video_controller_integration backend.tests.test_traffic_processor_xai -v
+```
+
+---
+
+## 7. Roadmap
+
+1. Real-video queue and waiting-time measurement per approach
+2. Controller refactor into `ai-core/signal/` with a structured decision object and full state-machine tests
+3. 2D simulator and fixed-time vs adaptive evaluation (multiple seeds, mean ± std)
+4. Scene-context classifier, YOLO+ViT fusion, Grad-CAM attached to each decision
+5. Dashboard integration (real feed, approach metrics, signal state, reason, Grad-CAM, simulator view)
+6. Detector improvement for local vehicles and aerial views; emergency-vehicle override
+
+### Evaluation plan
 
 | Category | Metrics |
 |---|---|
-| Detection | mAP@50, mAP@50:95, Precision, Recall |
-| Speed | FPS, latency/frame |
-| Resources | RAM, CPU utilization, model size |
-| Explainability | Localization accuracy, faithfulness, human interpretability |
-
-**Core comparison table for the final report:**
-
-| Model | mAP | FPS | CPU-only | Explainable |
-|---|---|---|---|---|
-| YOLO baseline | — | — | ✅ | ❌ |
-| YOLO + ViT | — | — | ✅ | ❌ |
-| YOLO + ViT + Grad-CAM | — | — | ✅ | ✅ |
-| Optimized Hybrid | — | — | ✅ | ✅ |
+| Detection | mAP@50, precision, recall (per vehicle class) |
+| Control (simulator) | average wait, per-approach wait, average and max queue, throughput, starvation incidents |
+| Explainability | Grad-CAM shown with each decision; qualitative review |
 
 ---
 
-## 8. Suggested Repository Structure
+## 8. Limitations
 
-```
-traffic-sense/
-├── ai-core/
-│   ├── data/                 # dataset scripts, download/prep
-│   ├── detection/             # YOLO training/inference
-│   ├── tracking/               # ByteTrack integration
-│   ├── vit/                    # ViT scene-context model
-│   ├── fusion/                 # YOLO+ViT decision fusion
-│   ├── explainability/         # Grad-CAM / attention maps
-│   ├── optimization/           # ONNX export, quantization scripts
-│   └── evaluation/             # mAP, FPS, resource benchmarks
-├── backend/                    # FastAPI app
-├── frontend/                   # React + Vite dashboard
-├── docker/                     # Dockerfiles + docker-compose
-├── docs/                       # FAER proposal, report, diagrams
-└── README.md
-```
+- Grad-CAM currently highlights what a pretrained ViT attends to. It is **not** proof of why a signal decision was made.
+- Adaptive vs fixed-time results come from a simulator with seeded synthetic demand and should not be read as real-world performance.
+- The detector does not yet handle autos/rickshaws or top-down views.
+- The hourly forecast (M10) uses a separate dataset and is not intersection demand.
 
+---
+
+## 9. Attribution
+
+Some design ideas (calibrated approach regions, ring-based phase sequencing, min/max green, readable reason strings) were studied from [akhil-codec/TrafficSENSE](https://github.com/akhil-codec/TrafficSENSE). That repository has no license, so **no code from it is included here**; any related logic in TrafficIQ is independently written. Credit to the original author for the ideas.
