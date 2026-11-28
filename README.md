@@ -149,9 +149,3 @@ python -m unittest backend.tests.test_approach_observer backend.tests.test_signa
 - Adaptive vs fixed-time results come from a simulator with seeded synthetic demand and should not be read as real-world performance.
 - The detector does not yet handle autos/rickshaws or top-down views.
 - The hourly forecast (M10) uses a separate dataset and is not intersection demand.
-
----
-
-## 9. Attribution
-
-Some design ideas (calibrated approach regions, ring-based phase sequencing, min/max green, readable reason strings) were studied from [akhil-codec/TrafficSENSE](https://github.com/akhil-codec/TrafficSENSE). That repository has no license, so **no code from it is included here**; any related logic in TrafficIQ is independently written. Credit to the original author for the ideas.
